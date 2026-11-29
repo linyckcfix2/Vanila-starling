@@ -1401,11 +1401,17 @@ impl Game<'_> {
         (data, light): (&dyn sunrise_client::mobs::render::RenderDataSource, u32),
         out: &mut Vec<sunrise_client_render::render_geometry::Vertex>,
     ) {
-        let Some(rect) = m
-            .cape
-            .as_deref()
-            .and_then(|c| self.gui.atlas.sprites.get(c))
-        else {
+        let cape = match self.cape_overrides.get(&m.id) {
+            Some(None) => return,
+            Some(Some(cape)) => self.gui.atlas.sprites.get(cape),
+            None => None,
+        };
+        let rect = cape.or_else(|| {
+            m.cape
+                .as_deref()
+                .and_then(|cape| self.gui.atlas.sprites.get(cape))
+        });
+        let Some(rect) = rect else {
             return;
         };
         if m.is_invisible() {

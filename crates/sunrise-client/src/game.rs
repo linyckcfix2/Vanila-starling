@@ -2611,7 +2611,7 @@ pub(crate) use native_living_body::with_lent_view;
 pub use native_mob_draw::{MobRender, PlayerRender};
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -4297,6 +4297,12 @@ struct Game<'a> {
     skin_slots: sunrise_client::skins::SkinSlots,
     /// The player's own skin from Options > Skin Customization (game/own_skin.rs).
     own_skin: own_skin::OwnSkin,
+    /// The cape sprite each player draws this frame, from `resolve_player_cape`;
+    /// `None` hides the player's cape.
+    cape_overrides: HashMap<u32, Option<String>>,
+    /// The atlas cape slots selected dynamic textures use, by texture.
+    player_cape_slots:
+        BTreeMap<mod_api::Identifier, native_hooks::resolve_player_cape::PlayerCapeSlot>,
     /// What `apply_player_skin_override` resolved for the selected dynamic texture.
     player_skin_slot: Option<native_hooks::resolve_player_skin::PlayerSkinSlot>,
     /// Runtime trim slots and the last completed preparation for this atlas.
@@ -12165,6 +12171,7 @@ impl Game<'_> {
         let _projection_frame = (!title).then(|| self.activate_projection_frame());
         pr.lap("pr_projection");
         let vanilla_skin = self.apply_player_skin_override(title);
+        self.apply_player_cape_overrides(title);
         // GUI hooks project against this frame's camera, including its bob/spin and FOV.
         let mut hud = sunrise_client::spans::time("hud", || {
             self.extract_frame_hud(
@@ -15263,6 +15270,8 @@ impl<'a> Game<'a> {
             skin_profiles: RefCell::new(sunrise_client::skins::Resolver::new()),
             skin_slots: sunrise_client::skins::SkinSlots::new(sunrise_client::hud::SKIN_SLOTS),
             own_skin: Default::default(),
+            cape_overrides: HashMap::new(),
+            player_cape_slots: BTreeMap::new(),
             player_skin_slot: None,
             trim_slots: Default::default(),
             cart_models: prepared.cart_models,

@@ -69,6 +69,7 @@ pub(crate) mod particle_types;
 pub mod particles;
 // hidden: a module of game-side types; mods use their re-exports
 #[doc(hidden)]
+pub(crate) mod player_cape;
 pub mod player_chat;
 pub(crate) mod player_skin;
 pub(crate) mod posed_parts;
