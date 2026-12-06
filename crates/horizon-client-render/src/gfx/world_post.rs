@@ -691,7 +691,7 @@ impl Post {
 
     /// A shader pack's `final` goes into the world's target, to go up with [`Self::finish_pack`].
     pub fn upscales_pack(&self) -> bool {
-        self.sharp.is_some() && self.scale < 1.0
+        self.sharp_world && self.sharp.is_some() && self.scale < 1.0
     }
 
     /// Draw a shader pack's `final`, made in the world's target, onto `screen`.
@@ -779,10 +779,7 @@ fn sharpen_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some("fs_sharpen"),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &constants,
-                ..Default::default()
-            },
+            compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend: None,

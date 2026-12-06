@@ -59,24 +59,27 @@ const SCD_OUTPUT_SCENE_CHANGE_SLOT: u32 = 0u;
 const SCD_OUTPUT_HISTORY_BITS_SLOT: u32 = 1u;
 
 fn load_luma(t: texture_2d<f32>, p: vec2<i32>) -> u32 {
-    let size = vec2<i32>(textureDimensions(t));
-    if any(p < vec2(0)) || any(p >= size) {
+    let dims = textureDimensions(t);
+    let size = vec2(i32(dims.x), i32(dims.y));
+    if p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y {
         return 0u;
     }
     return u32(textureLoad(t, p, 0).x);
 }
 
 fn load_flow(p: vec2<i32>) -> vec2<i32> {
-    let size = vec2<i32>(textureDimensions(flow_in));
-    if any(p < vec2(0)) || any(p >= size) {
+    let dims = textureDimensions(flow_in);
+    let size = vec2(i32(dims.x), i32(dims.y));
+    if p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y {
         return vec2(0);
     }
     return textureLoad(flow_in, p, 0).xy;
 }
 
 fn store_flow(p: vec2<i32>, v: vec2<i32>) {
-    let size = vec2<i32>(textureDimensions(flow_out));
-    if all(p >= vec2(0)) && all(p < size) {
+    let dims = textureDimensions(flow_out);
+    let size = vec2(i32(dims.x), i32(dims.y));
+    if p.x >= 0 && p.y >= 0 && p.x < size.x && p.y < size.y {
         textureStore(flow_out, p, vec4(v, 0, 0));
     }
 }
@@ -199,8 +202,9 @@ fn prepare_luma(@builtin(global_invocation_id) gid: vec3<u32>) {
 // ffx_opticalflow_compute_luminance_pyramid.h: SPD's average of 2x2, a level per pass.
 @compute @workgroup_size(8, 8)
 fn luma_pyramid(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let p = vec2<i32>(gid.xy);
-    if any(p >= vec2<i32>(textureDimensions(luma_out))) {
+    let p = vec2(i32(gid.x), i32(gid.y));
+    let dims = textureDimensions(luma_out);
+    if p.x >= i32(dims.x) || p.y >= i32(dims.y) {
         return;
     }
     let s = p * 2;
@@ -219,7 +223,7 @@ fn scd_histogram_pass(
     @builtin(local_invocation_index) local_index: u32,
 ) {
     let histograms_per_dim = 3u;
-    let div = vec2<u32>(params.display) / histograms_per_dim;
+    let div = vec2(u32(params.display.x), u32(params.display.y)) / histograms_per_dim;
     let nx = gid.z % histograms_per_dim;
     let ny = gid.z / histograms_per_dim;
     let start = div * vec2(nx, ny);
@@ -365,8 +369,9 @@ var<workgroup> wave_sum: atomic<u32>;
 var<workgroup> scene_changed: u32;
 
 fn abs_2(v: vec2<i32>) -> vec2<u32> {
-    let mask = v >> vec2(31u);
-    return vec2<u32>((v + mask) ^ mask);
+    let mx = v.x >> 31u;
+    let my = v.y >> 31u;
+    return vec2(u32((v.x + mx) ^ mx), u32((v.y + my) ^ my));
 }
 
 // FFX_OPTICALFLOW_FIX_TOP_LEFT_BIAS: the nearest of equal SADs wins.

@@ -100,7 +100,7 @@ fn render_index(p: vec2<i32>) -> u32 {
 }
 
 fn is_on_screen(p: vec2<i32>, size: vec2<i32>) -> bool {
-    return all(vec2<u32>(p) < vec2<u32>(size));
+    return p.x >= 0 && p.y >= 0 && p.x < size.x && p.y < size.y;
 }
 
 fn is_uv_inside(uv: vec2<f32>) -> bool {
@@ -117,8 +117,12 @@ fn normalized_dot3(v0: vec3<f32>, v1: vec3<f32>) -> f32 {
     return select(1.0, dot(v0 / m, v1 / m), m > 0.0);
 }
 
+fn linear_from_srgb_ch(c: f32) -> f32 {
+    return select(pow(c / 1.055 + 0.055 / 1.055, 2.4), c / 12.92, c < 0.04045);
+}
+
 fn linear_from_srgb(c: vec3<f32>) -> vec3<f32> {
-    return select(pow(c / 1.055 + 0.055 / 1.055, vec3(2.4)), c / 12.92, c < vec3(0.04045));
+    return vec3(linear_from_srgb_ch(c.r), linear_from_srgb_ch(c.g), linear_from_srgb_ch(c.b));
 }
 
 fn raw_rgb_to_luminance(c: vec3<f32>) -> f32 {
@@ -134,7 +138,7 @@ fn bilinear(uv: vec2<f32>, size: vec2<i32>) -> Bilinear {
     let px = uv * vec2<f32>(size) - 0.5;
     let f = fract(px);
     var b: Bilinear;
-    b.base = vec2<i32>(floor(px));
+    b.base = vec2(i32(floor(px.x)), i32(floor(px.y)));
     b.weights = vec4(
         (1.0 - f.x) * (1.0 - f.y),
         f.x * (1.0 - f.y),
@@ -169,17 +173,17 @@ struct VectorFieldEntry {
     motion_vector: vec2<f32>,
     high_priority: f32,
     low_priority: f32,
-    valid: bool,
-    primary: bool,
-    secondary: bool,
-    in_painted: bool,
+    valid: u32,
+    primary: u32,
+    secondary: u32,
+    in_painted: u32,
     velocity: f32,
-    neg_outside: bool,
-    pos_outside: bool,
+    neg_outside: u32,
+    pos_outside: u32,
 };
 
 fn new_entry() -> VectorFieldEntry {
-    return VectorFieldEntry(vec2(0.0), 0.0, 0.0, false, false, false, false, 0.0, false, false);
+    return VectorFieldEntry(vec2(0.0), 0.0, 0.0, 0u, 0u, 0u, 0u, 0.0, 0u, 0u);
 }
 
 fn is_primary(packed: u32) -> bool {
@@ -232,10 +236,10 @@ fn unpack_entries(packed: vec2<u32>) -> VectorFieldEntry {
     var e = new_entry();
     e.high_priority = f32((packed.x >> PRIORITY_HIGH_OFFSET) & PRIORITY_HIGH_MAX) / f32(PRIORITY_HIGH_MAX);
     e.low_priority = f32((packed.x >> PRIORITY_LOW_OFFSET) & PRIORITY_LOW_MAX) / f32(PRIORITY_LOW_MAX);
-    e.primary = is_primary(packed.x);
-    e.valid = e.high_priority > 0.0;
-    e.secondary = e.valid && !e.primary;
-    if e.secondary {
+    e.primary = u32(is_primary(packed.x));
+    e.valid = u32(e.high_priority > 0.0);
+    e.secondary = u32(e.valid != 0u && e.primary == 0u);
+    if e.secondary != 0u {
         e.high_priority = 1.0 - e.high_priority;
     }
     e.motion_vector = vec2(f16_to_f32(packed.x & 0xffffu), f16_to_f32(packed.y & 0xffffu));
@@ -258,18 +262,20 @@ fn compute_mv_inpainting_level(uv: vec2<f32>, level: i32, size: vec2<i32>) -> ve
         let p = b.base + bilinear_offset(i);
         if is_on_screen(p, size) {
             let s = textureLoad(game_pyramid, p, level);
-            let weight = b.weights[i] * f32(s.z > 0.0) * s.z;
-            sum += weight;
-            color += s * weight;
+            if s.z > 0.0 {
+                let weight = b.weights[i] * s.z;
+                sum += weight;
+                color += s * weight;
+            }
         }
     }
     return color / select(1.0, sum, sum > 0.0);
 }
 
 fn load_inpainted_game_field_mv(uv: vec2<f32>) -> VectorFieldEntry {
-    let px = vec2<i32>(uv * vec2<f32>(params.render_size));
+    let px = vec2(i32(uv.x * f32(params.render_size.x)), i32(uv.y * f32(params.render_size.y)));
     var e = unpack_entries(load_game_field(px));
-    if !e.valid {
+    if e.valid == 0u {
         var size = params.render_size;
         var v = vec4(0.0);
         let levels = i32(textureNumLevels(game_pyramid));
@@ -280,10 +286,10 @@ fn load_inpainted_game_field_mv(uv: vec2<f32>) -> VectorFieldEntry {
         e.motion_vector = v.xy;
         e.high_priority = v.z;
         e.low_priority = v.w;
-        e.in_painted = true;
+        e.in_painted = 1u;
     }
-    e.neg_outside = !is_uv_inside(uv - e.motion_vector);
-    e.pos_outside = !is_uv_inside(uv + e.motion_vector);
+    e.neg_outside = u32(!is_uv_inside(uv - e.motion_vector));
+    e.pos_outside = u32(!is_uv_inside(uv + e.motion_vector));
     e.velocity = length(e.motion_vector);
     return e;
 }
@@ -310,8 +316,8 @@ fn sample_optical_flow_field(uv: vec2<f32>) -> VectorFieldEntry {
         e.high_priority /= weight_sum;
         e.low_priority /= weight_sum;
     }
-    e.neg_outside = !is_uv_inside(uv - e.motion_vector);
-    e.pos_outside = !is_uv_inside(uv + e.motion_vector);
+    e.neg_outside = u32(!is_uv_inside(uv - e.motion_vector));
+    e.pos_outside = u32(!is_uv_inside(uv + e.motion_vector));
     e.velocity = length(e.motion_vector);
     return e;
 }
@@ -477,68 +483,70 @@ fn game_motion_vector_field_pass(@builtin(global_invocation_id) gid: vec3<u32>) 
     }
 }
 
-// ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h: SPD, a level per
-// pass. Level 0 reads the field, the others the level above.
-fn reduce_game_field(v: array<vec4<f32>, 4>) -> vec4<f32> {
-    var sum = vec4(0.0);
-    var weight_sum = 0.0;
-    for (var i = 0; i < 4; i++) {
-        let w = f32(v[i].z > 0.0);
-        sum += v[i] * w;
-        weight_sum += w;
-    }
-    return sum / select(1.0, weight_sum, weight_sum > EPSILON);
-}
-
 @compute @workgroup_size(8, 8)
 fn game_field_pyramid_first_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let p = vec2<i32>(gid.xy);
+    let p = vec2(i32(gid.x), i32(gid.y));
     if !is_on_screen(p, params.level_size) {
         return;
     }
-    var v: array<vec4<f32>, 4>;
+    var sum = vec4(0.0);
+    var weight_sum = 0.0;
     for (var i = 0; i < 4; i++) {
         let e = unpack_entries(load_game_field(p * 2 + bilinear_offset(i)));
-        v[i] = vec4(e.motion_vector, e.high_priority, e.low_priority);
+        if e.high_priority > 0.0 {
+            sum += vec4(e.motion_vector, e.high_priority, e.low_priority);
+            weight_sum += 1.0;
+        }
     }
-    textureStore(pyramid_out, p, reduce_game_field(v));
+    let out_v = select(vec4(0.0), sum / weight_sum, weight_sum > EPSILON);
+    textureStore(pyramid_out, p, out_v);
 }
 
 @compute @workgroup_size(8, 8)
 fn game_field_pyramid_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let p = vec2<i32>(gid.xy);
+    let p = vec2(i32(gid.x), i32(gid.y));
     if !is_on_screen(p, params.level_size) {
         return;
     }
-    var v: array<vec4<f32>, 4>;
+    var sum = vec4(0.0);
+    var weight_sum = 0.0;
     for (var i = 0; i < 4; i++) {
-        v[i] = textureLoad(pyramid_in, p * 2 + bilinear_offset(i), 0);
+        let s = textureLoad(pyramid_in, p * 2 + bilinear_offset(i), 0);
+        if s.z > 0.0 {
+            sum += s;
+            weight_sum += 1.0;
+        }
     }
-    textureStore(pyramid_out, p, reduce_game_field(v));
+    let out_v = select(vec4(0.0), sum / weight_sum, weight_sum > EPSILON);
+    textureStore(pyramid_out, p, out_v);
 }
 
 // ffx_frameinterpolation_optical_flow_vector_field.h
 fn load_optical_flow(p: vec2<i32>) -> vec2<f32> {
-    let size = vec2<i32>(textureDimensions(optical_flow));
+    let dims = textureDimensions(optical_flow);
+    let size = vec2(i32(dims.x), i32(dims.y));
     if !is_on_screen(p, size) {
         return vec2(0.0);
     }
-    return vec2<f32>(textureLoad(optical_flow, p, 0).xy) * params.optical_flow_scale;
+    let flow_i = textureLoad(optical_flow, p, 0).xy;
+    return vec2(f32(flow_i.x), f32(flow_i.y)) * params.optical_flow_scale;
 }
 
 @compute @workgroup_size(8, 8)
 fn optical_flow_vector_field_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let p = vec2<i32>(gid.xy);
-    let rect = vec2<f32>(params.display_size);
+    let p = vec2(i32(gid.x), i32(gid.y));
+    let rect = vec2(f32(params.display_size.x), f32(params.display_size.y));
     var avg = vec2(0.0);
     var sw = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let vs = load_optical_flow(p + vec2(x, y));
             let len = length(vs * rect);
-            let w = max(0.0, 512.0 - len) * f32(len > 1.0);
-            avg += vs * w;
-            sw += w;
+            if len > 1.0 {
+                let w = max(0.0, 512.0 - len);
+                avg += vs * w;
+                sw += w;
+            }
         }
     }
     // AMD divides by 0 here, and its max(0, NaN) below gives 0 weights: a zero vector.
@@ -551,10 +559,12 @@ fn optical_flow_vector_field_pass(@builtin(global_invocation_id) gid: vec3<u32>)
         for (var x = -1; x <= 1; x++) {
             let vs = load_optical_flow(p + vec2(x, y));
             let len = length(vs * rect);
-            let len_factor = max(0.0, 512.0 - len) * f32(len > 1.0);
-            let w = pow(max(0.0, dot(avg, vs)), 1.25) * len_factor;
-            v += vs * w;
-            sw += w;
+            if len > 1.0 {
+                let len_factor = max(0.0, 512.0 - len);
+                let w = pow(max(0.0, dot(avg, vs)), 1.25) * len_factor;
+                v += vs * w;
+                sw += w;
+            }
         }
     }
     if sw > EPSILON {
@@ -614,7 +624,9 @@ fn compute_depth_clip(which: u32, uv: vec2<f32>, current_depth: f32) -> f32 {
                 let threshold = min(current_view, previous_view);
                 let k_fov = length(corner) / length(centre);
                 let required = 1.37e-05 * k_fov * half_viewport_width * threshold;
-                depth += f32(required / diff >= 1.0) * w;
+                if required / diff >= 1.0 {
+                    depth += w;
+                }
                 weight_sum += w;
             }
         }
@@ -624,23 +636,26 @@ fn compute_depth_clip(which: u32, uv: vec2<f32>, current_depth: f32) -> f32 {
 
 @compute @workgroup_size(8, 8)
 fn disocclusion_mask_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let p = vec2<i32>(gid.xy);
+    let p = vec2(i32(gid.x), i32(gid.y));
     if !is_on_screen(p, params.render_size) {
         return;
     }
     let depth = bitcast<f32>(rec_interp_depth_in[render_index(p)]);
-    let uv = (vec2<f32>(p) + 0.5) / vec2<f32>(params.render_size);
+    let uv = (vec2(f32(p.x), f32(p.y)) + 0.5) / vec2(f32(params.render_size.x), f32(params.render_size.y));
     let game = load_inpainted_game_field_mv(uv);
     var mask = vec2(
         1.0 - compute_depth_clip(0u, uv + game.motion_vector, depth),
         1.0 - compute_depth_clip(1u, uv - game.motion_vector, depth),
     );
-    mask = vec2<f32>(mask >= vec2(EPSILON));
+    // Scalar bool->f32 avoids a vector <2 x i1> CastInst that crashes Mali's LLVM scalarizer.
+    mask = vec2(f32(mask.x >= EPSILON), f32(mask.y >= EPSILON));
     let source_mv = game.motion_vector * 2.0;
-    let size = vec2<f32>(params.render_size);
-    let previous = vec2<i32>((uv + source_mv) * size);
+    let size = vec2(f32(params.render_size.x), f32(params.render_size.y));
+    let prev_f = (uv + source_mv) * size;
+    let previous = vec2(i32(prev_f.x), i32(prev_f.y));
     mask.x = saturate(mask.x + f32(!is_on_screen(previous, params.render_size)));
-    let current = vec2<i32>((uv - source_mv) * size);
+    let curr_f = (uv - source_mv) * size;
+    let current = vec2(i32(curr_f.x), i32(curr_f.y));
     mask.y = saturate(mask.y + f32(!is_on_screen(current, params.render_size)));
     textureStore(disocclusion_out, p, vec4(mask, 0.0, 0.0));
 }
@@ -686,15 +701,18 @@ fn interpolate_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let uv = (vec2<f32>(p) + 0.5) / vec2<f32>(params.display_size);
     let game = load_inpainted_game_field_mv(uv);
     let flow = sample_optical_flow_field(uv);
-    var disocclusion_factor = vec2<f32>(
-        saturate(textureSampleLevel(disocclusion, linear_clamp, uv, 0.0).xy) == vec2(1.0),
+    let disocclusion_raw = saturate(textureSampleLevel(disocclusion, linear_clamp, uv, 0.0).xy);
+    // Scalar bool->f32 avoids a vector <2 x i1> CastInst that crashes Mali's LLVM scalarizer.
+    var disocclusion_factor = vec2(
+        f32(disocclusion_raw.x == 1.0),
+        f32(disocclusion_raw.y == 1.0),
     );
     let previous_game = sample_bilinear(false, uv, game.motion_vector);
     let current_game = sample_bilinear(true, uv, -game.motion_vector);
     let previous_of = sample_bilinear(false, uv, flow.motion_vector);
     let current_of = sample_bilinear(true, uv, -flow.motion_vector);
-    disocclusion_factor.x *= f32(!game.pos_outside);
-    disocclusion_factor.y *= f32(!game.neg_outside);
+    disocclusion_factor.x *= f32(game.pos_outside == 0u);
+    disocclusion_factor.y *= f32(game.neg_outside == 0u);
     in_painting = saturate(max(in_painting, f32(length(disocclusion_factor) <= EPSILON)));
     var t = 0.5;
     t += 0.5 * (1.0 - disocclusion_factor.x);
@@ -725,45 +743,42 @@ fn interpolate_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     textureStore(interpolated_out, p, vec4(color, in_painting));
 }
 
-// ffx_frameinterpolation_compute_inpainting_pyramid.h: SPD, a level per pass.
-fn reduce_inpainting(v: array<vec4<f32>, 4>) -> vec4<f32> {
-    let sum = v[0].w + v[1].w + v[2].w + v[3].w;
-    if sum == 0.0 {
-        return vec4(0.0);
-    }
-    return (v[0] * v[0].w + v[1] * v[1].w + v[2] * v[2].w + v[3] * v[3].w) / sum;
-}
-
 @compute @workgroup_size(8, 8)
 fn inpainting_pyramid_first_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let p = vec2<i32>(gid.xy);
+    let p = vec2(i32(gid.x), i32(gid.y));
     if !is_on_screen(p, params.level_size) {
         return;
     }
-    var v: array<vec4<f32>, 4>;
+    var color_sum = vec4(0.0);
+    var weight_sum = 0.0;
     for (var i = 0; i < 4; i++) {
         let q = p * 2 + bilinear_offset(i);
-        var c = vec4(0.0);
         if is_on_screen(q, params.display_size) {
-            c = textureLoad(interpolated, q, 0);
+            var c = textureLoad(interpolated, q, 0);
             c.w = saturate(1.0 - c.w);
+            color_sum += c * c.w;
+            weight_sum += c.w;
         }
-        v[i] = c;
     }
-    textureStore(pyramid_out, p, reduce_inpainting(v));
+    let out_v = select(vec4(0.0), color_sum / weight_sum, weight_sum > 0.0);
+    textureStore(pyramid_out, p, out_v);
 }
 
 @compute @workgroup_size(8, 8)
 fn inpainting_pyramid_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let p = vec2<i32>(gid.xy);
+    let p = vec2(i32(gid.x), i32(gid.y));
     if !is_on_screen(p, params.level_size) {
         return;
     }
-    var v: array<vec4<f32>, 4>;
+    var color_sum = vec4(0.0);
+    var weight_sum = 0.0;
     for (var i = 0; i < 4; i++) {
-        v[i] = textureLoad(pyramid_in, p * 2 + bilinear_offset(i), 0);
+        let c = textureLoad(pyramid_in, p * 2 + bilinear_offset(i), 0);
+        color_sum += c * c.w;
+        weight_sum += c.w;
     }
-    textureStore(pyramid_out, p, reduce_inpainting(v));
+    let out_v = select(vec4(0.0), color_sum / weight_sum, weight_sum > 0.0);
+    textureStore(pyramid_out, p, out_v);
 }
 
 // ffx_frameinterpolation_inpainting.h (no HUD-less source: Horizon draws its HUD over
@@ -775,8 +790,10 @@ fn compute_inpainting_level(uv: vec2<f32>, level: i32, size: vec2<i32>) -> vec4<
         let q = b.base + bilinear_offset(i);
         if is_on_screen(q, size) {
             let s = textureLoad(inpainting_pyramid, q, level);
-            let w = b.weights[i] * f32(s.w > 0.0);
-            color += vec4(s.rgb * w, w);
+            if s.w > 0.0 {
+                let w = b.weights[i];
+                color += vec4(s.rgb * w, w);
+            }
         }
     }
     return color;
