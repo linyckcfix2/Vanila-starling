@@ -2913,7 +2913,7 @@ impl TouchUi {
             dx + 52.0,
             dy + 8.0,
             text_c,
-            "Starling Control Hub",
+            "Rusty Control Hub",
         );
         // The line under the title gives way to the Launcher button on a narrow hub.
         if hub_launcher_button(dx, dy, dw).is_none_or(|r| r[0] >= dx + HUB_LINE_END) {
@@ -3274,7 +3274,7 @@ impl TouchUi {
                     &mut ui,
                     body_y + 448.0,
                     "Pause in the Background",
-                    "Pause the game and its sound when Starling leaves the screen",
+                    "Pause the game and its sound when Rusty leaves the screen",
                     Some(self.pause_in_background),
                     None,
                 );

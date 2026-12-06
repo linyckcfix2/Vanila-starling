@@ -1187,7 +1187,7 @@ impl Launcher {
         self.targets.push((eq_btn_rect, Action::OpenControlEditor));
 
         let brand_w = (eq_btn_rect[0] - 66.0).max(70.0);
-        ui.text(Face::SemiBold, 16.0, 54.0, 10.0, my3_text(), "Starling");
+        ui.text(Face::SemiBold, 16.0, 54.0, 10.0, my3_text(), "Rusty");
         let fitted_version = ui.fit_text(Face::Regular, 11.0, &self.app_version, brand_w);
         ui.text(
             Face::Regular,
@@ -1485,7 +1485,7 @@ impl Launcher {
                         [content_x + 12.0, btn_y + 4.0, play_w - 24.0, 26.0],
                         my3_text(),
                         if installed {
-                            "Starting Starling…"
+                            "Starting Rusty…"
                         } else {
                             "Opening setup…"
                         },
@@ -1500,7 +1500,7 @@ impl Launcher {
                         } else if installed {
                             "Play Minecraft 26.3"
                         } else {
-                            "Set up Starling"
+                            "Set up Rusty"
                         },
                         Action::Play,
                         true,
@@ -2039,7 +2039,7 @@ impl Launcher {
                 x + 22.0,
                 y + 21.0,
                 my3_text(),
-                "Set up Starling",
+                "Set up Rusty",
             );
             ui.text(
                 Face::Regular,
@@ -2109,7 +2109,7 @@ impl Launcher {
                 x + 22.0,
                 y + 24.0,
                 my3_text(),
-                "Exit Starling?",
+                "Exit Rusty?",
             );
             let bw = (width - 52.0) * 0.5;
             button(
@@ -6387,7 +6387,7 @@ impl Launcher {
                 self.catalog.status = if crate::ha_launcher::platform::open_documents("reports") {
                     "Opened Reports folder in system Files.".into()
                 } else {
-                    "Reports are saved in Starling's diagnostics.".into()
+                    "Reports are saved in Rusty's diagnostics.".into()
                 };
             }
             Some(Action::ToggleOpenDirectly) => {
@@ -6395,11 +6395,11 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
                 self.catalog.status = if self.catalog.config.open_directly {
                     format!(
-                        "Starling now opens directly in profile {}. Press Launcher in the H menu or the pause menu to come back.",
+                        "Rusty now opens directly in profile {}. Press Launcher in the H menu or the pause menu to come back.",
                         self.catalog.config.profile + 1
                     )
                 } else {
-                    "Starling opens in the launcher.".into()
+                    "Rusty opens in the launcher.".into()
                 };
             }
             Some(Action::ToggleLauncherAnimations) => {

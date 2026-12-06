@@ -528,7 +528,7 @@ pub fn hide_keyboard() {
 pub fn restart_app() {
     restart_app_saying(&horizon_client::lang::get_or(
         "starling.restart.again",
-        "Starting Starling again…",
+        "Starting Rusty again…",
     ));
 }
 

@@ -417,7 +417,7 @@ fn download(build: &Build, version: &str, shared: &Mutex<Shared>) -> Result<Stri
         ));
     }
     if about["version"].as_str() != Some(version) {
-        return Err(format!("That build is not for Starling {version}."));
+        return Err(format!("That build is not for Rusty {version}."));
     }
     let want = about["sha256"].as_str().unwrap_or_default().to_owned();
     if want.len() != 64 {
@@ -745,7 +745,7 @@ fn compile_from_store(
     };
     let Some(own) = own_build() else {
         return Ok(FromStore::NotHere(
-            "This Starling doesn't say its build, so the mod store can't serve it.".into(),
+            "This Rusty doesn't say its build, so the mod store can't serve it.".into(),
         ));
     };
     let StoreWanted { mods: wanted, old } = store_wanted()?;

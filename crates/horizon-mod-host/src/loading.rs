@@ -195,7 +195,7 @@ pub fn code_runtime() -> horizon_client::entry::CodeRuntime {
             wasm_refused(id).then(|| {
                 horizon_client::text::Text::translate_with_fallback(
                     "starling.mods.wasm_removed",
-                    "WebAssembly mods no longer run in Starling: this one needs a native or content-only version.",
+                    "WebAssembly mods no longer run in Rusty: this one needs a native or content-only version.",
                     &[],
                 )
                 .plain()

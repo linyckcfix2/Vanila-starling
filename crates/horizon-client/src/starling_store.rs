@@ -155,7 +155,7 @@ pub fn builds(text: &str) -> Result<Vec<Build>, String> {
     let file: File = serde_json::from_str(text).map_err(|e| format!("{BUILDS}: {e}"))?;
     if file.schema != 1 {
         return Err(format!(
-            "{BUILDS}: schema {} is newer than this Starling",
+            "{BUILDS}: schema {} is newer than this Rusty",
             file.schema
         ));
     }

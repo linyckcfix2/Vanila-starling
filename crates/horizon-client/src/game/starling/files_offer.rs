@@ -79,7 +79,7 @@ pub(super) fn texts(stage: Stage) -> [&'static str; 4] {
         ],
         Stage::Waiting => [
             "Allow access to files",
-            "Turn on the switch for Starling in the screen that opened, then come back here.",
+            "Turn on the switch for Rusty Launcher in the screen that opened, then come back here.",
             "Open it again",
             "Not now",
         ],

@@ -317,13 +317,13 @@ pub fn play(installed: bool) -> Result<(), String> {
     std::fs::write(&marker, b"")
         .map_err(|error| format!("Could not save the launch request. {error}"))?;
     let message = if installed {
-        horizon_client::lang::get_or("starling.restart.play", "Starting Starling…")
+        horizon_client::lang::get_or("starling.restart.play", "Starting Rusty…")
     } else {
         horizon_client::lang::get_or("starling.restart.setup", "Opening setup…")
     };
     if !crate::android::call_restart(&message) {
         let _ = std::fs::remove_file(marker);
-        return Err("Android could not start Starling. Try again.".into());
+        return Err("Android could not start Rusty. Try again.".into());
     }
     Ok(())
 }
