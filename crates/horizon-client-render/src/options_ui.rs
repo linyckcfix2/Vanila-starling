@@ -3,6 +3,7 @@
 //! Language and Resource Packs, laid out like vanilla's HeaderAndFooter /
 //! OptionsList screens and drawn with the shared widgets.
 mod draw;
+mod gpu_drivers_page;
 mod pack_drop;
 
 use std::time::Instant;
@@ -2969,94 +2970,6 @@ enum Row {
     /// A line of red text: what was refused.
     Warning(String),
 }
-/// The GPU Drivers page (Android arm64, #470): the system driver or one installed driver,
-/// applied at the next start, the notice when a driver was set aside for crashing starts, and
-/// Import... for a package.
-fn gpu_driver_rows() -> Vec<Row> {
-    let drivers = crate::gpu_drivers::list();
-    let selected = crate::gpu_drivers::selected();
-    let active = crate::gpu_drivers::active().map(|(id, _)| id.to_owned());
-    let mut rows = vec![Row::Paragraph(
-        tr("horizon.pages.gpu_drivers.warning").plain(),
-    )];
-    if let Some(notice) = crate::gpu_drivers::take_notice() {
-        rows.push(Row::Paragraph(notice));
-    }
-    if let Some(id) = &active
-        && let Some(driver) = drivers.iter().find(|d| &d.id == id)
-    {
-        rows.push(Row::Note(
-            Text::translate(
-                "horizon.pages.gpu_drivers.playing",
-                &[Text::literal(driver.label())],
-            )
-            .plain(),
-        ));
-    }
-    if selected != active {
-        rows.push(Row::Note(tr("options.restartRequired").plain()));
-        rows.push(Row::Buttons(
-            button(
-                0.0,
-                0.0,
-                310.0,
-                tr("horizon.pages.gpu_drivers.restart"),
-                Act::RestartGame,
-            ),
-            None,
-        ));
-    }
-    let marked = |on: bool, name: String| if on { format!("> {name} <") } else { name };
-    rows.push(Row::Buttons(
-        button(
-            0.0,
-            0.0,
-            310.0,
-            Text::literal(marked(
-                selected.is_none(),
-                tr("horizon.pages.gpu_drivers.system").plain(),
-            )),
-            Act::PickGpuDriver(String::new()),
-        ),
-        None,
-    ));
-    for driver in &drivers {
-        let on = selected.as_deref() == Some(driver.id.as_str());
-        rows.push(Row::Buttons(
-            button(
-                0.0,
-                0.0,
-                150.0,
-                Text::literal(marked(on, driver.label())),
-                Act::PickGpuDriver(driver.id.clone()),
-            ),
-            Some(button(
-                0.0,
-                0.0,
-                150.0,
-                tr("horizon.pages.gpu_drivers.delete"),
-                Act::DeleteGpuDriver(driver.id.clone()),
-            )),
-        ));
-    }
-    rows.push(Row::Buttons(
-        button(
-            0.0,
-            0.0,
-            310.0,
-            tr("horizon.pages.gpu_drivers.import"),
-            Act::ImportGpuDriver,
-        ),
-        None,
-    ));
-    if let Some(id) = &selected
-        && let Some(driver) = drivers.iter().find(|d| &d.id == id)
-        && !driver.meta.description.is_empty()
-    {
-        rows.push(Row::Paragraph(driver.meta.description.clone()));
-    }
-    rows
-}
 /// A GPU Drivers page pick: that driver for the next start, or the system's when it was the
 /// pick already (or `id` is empty).
 fn pick_gpu_driver(id: &str) {
@@ -4371,7 +4284,7 @@ impl OptionsUi {
                 }
                 rows
             }
-            Page::GpuDrivers => gpu_driver_rows(),
+            Page::GpuDrivers => gpu_drivers_page::rows(),
             Page::PerfCalibration => {
                 let mut rows = vec![Row::Paragraph(lang::get("starling.calibrate.about"))];
                 if self.calibrate.is_empty() && self.calibrate_notes.is_empty() {

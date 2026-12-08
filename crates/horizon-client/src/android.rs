@@ -225,6 +225,94 @@ fn cstring_dir(path: &Path) -> Option<std::ffi::CString> {
 static GPU_DRIVER_NOTES: std::sync::OnceLock<Vec<(log::Level, String)>> =
     std::sync::OnceLock::new();
 
+/// Ask the GPU who it is through a loaded libvulkan's `vkGetInstanceProcAddr`: make a
+/// throwaway instance, enumerate its physical devices, and read the first one's driver
+/// properties. This is the check that separates "adrenotools returned a handle" from "the
+/// custom driver answers Vulkan": a hook that silently fell back to the system driver
+/// reports the system driver's identity here, and a driver that cannot start reports no
+/// devices at all.
+fn probe_custom_driver(
+    get_instance_proc_addr: usize,
+    id: &str,
+) -> Result<crate::gpu_drivers::ActiveDriverInfo, String> {
+    use ash::vk;
+    fn text(chars: &[std::ffi::c_char]) -> String {
+        let end = chars.iter().position(|&c| c == 0).unwrap_or(chars.len());
+        // SAFETY: c_char is one byte on every Android ABI, so the first `end`
+        // elements are exactly these bytes; the slice borrows `chars`.
+        let bytes: &[u8] = unsafe { std::slice::from_raw_parts(chars.as_ptr().cast(), end) };
+        String::from_utf8_lossy(bytes).trim().to_owned()
+    }
+    // SAFETY: the address is `vkGetInstanceProcAddr` resolved from a loaded libvulkan
+    // (adrenotools' handle), kept loaded for the process by the caller.
+    let entry = unsafe {
+        ash::Entry::from_static_fn(ash::StaticFn {
+            get_instance_proc_addr: std::mem::transmute::<usize, vk::PFN_vkGetInstanceProcAddr>(
+                get_instance_proc_addr,
+            ),
+        })
+    };
+    // SAFETY: the entry points come from that libvulkan; the instance made here is
+    // destroyed before returning, and no handle outlives it.
+    unsafe {
+        let enumerated = entry
+            .try_enumerate_instance_version()
+            .map_err(|e| format!("vkEnumerateInstanceVersion failed: {e:?}"))?
+            .unwrap_or(vk::API_VERSION_1_0);
+        let api = if enumerated < vk::API_VERSION_1_1 {
+            vk::API_VERSION_1_0
+        } else {
+            enumerated.min(vk::API_VERSION_1_3)
+        };
+        let app = vk::ApplicationInfo::default()
+            .application_name(c"Starling driver probe")
+            .api_version(api);
+        let create = vk::InstanceCreateInfo::default().application_info(&app);
+        let instance = entry
+            .create_instance(&create, None)
+            .map_err(|e| format!("vkCreateInstance failed: {e:?}"))?;
+        let probed = (|| -> Result<crate::gpu_drivers::ActiveDriverInfo, String> {
+            let devices = instance
+                .enumerate_physical_devices()
+                .map_err(|e| format!("vkEnumeratePhysicalDevices failed: {e:?}"))?;
+            let Some(&device) = devices.first() else {
+                return Err("the driver reports no Vulkan devices".to_owned());
+            };
+            let (properties, driver_id, driver_name, driver_info) = if api >= vk::API_VERSION_1_1 {
+                let mut driver = vk::PhysicalDeviceDriverProperties::default();
+                let mut properties =
+                    vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
+                instance.get_physical_device_properties2(device, &mut properties);
+                (
+                    properties.properties,
+                    u32::try_from(driver.driver_id.as_raw()).unwrap_or(0),
+                    text(&driver.driver_name),
+                    text(&driver.driver_info),
+                )
+            } else {
+                (
+                    instance.get_physical_device_properties(device),
+                    0,
+                    String::new(),
+                    String::new(),
+                )
+            };
+            Ok(crate::gpu_drivers::ActiveDriverInfo {
+                id: id.to_owned(),
+                device_name: text(&properties.device_name),
+                driver_name,
+                driver_info,
+                driver_id,
+                vendor_id: properties.vendor_id,
+                driver_version: properties.driver_version,
+                api_version: properties.api_version,
+            })
+        })();
+        instance.destroy_instance(None);
+        probed
+    }
+}
+
 /// Load the chosen custom GPU driver, if any: adrenotools hooks libvulkan so the renderer
 /// opens the driver's Vulkan instead of the system's. Falls back to the system driver when
 /// nothing is chosen, the phone cannot run it, or it was set aside or failed to load.
@@ -242,6 +330,10 @@ fn load_custom_driver() -> Vec<(log::Level, String)> {
         return notes;
     };
     if !crate::gpu_drivers::compatible(&driver.meta, api) {
+        crate::gpu_drivers::set_fallback(
+            &id,
+            format!("needs Android {} (this phone: {api})", driver.meta.min_api),
+        );
         warn(format!(
             "Horizon: the {} driver needs Android {} (this phone: {api}); the system GPU driver plays",
             driver.label(),
@@ -250,14 +342,17 @@ fn load_custom_driver() -> Vec<(log::Level, String)> {
         return notes;
     }
     if !crate::gpu_drivers::note_start() {
-        if let Some(notice) = crate::gpu_drivers::take_notice() {
-            warn(format!("Horizon: {notice}"));
-        }
+        let notice = crate::gpu_drivers::take_notice().unwrap_or_else(|| {
+            "set aside after repeated crashes before the first frame".to_owned()
+        });
+        crate::gpu_drivers::set_fallback(&id, notice.clone());
+        warn(format!("Horizon: {notice}"));
         return notes;
     }
     // SAFETY: NUL-terminated names; RTLD_NOW (2), RTLD_LOCAL (0).
     let adrenotools = unsafe { dlopen(c"libadrenotools.so".as_ptr(), 2) };
     if adrenotools.is_null() {
+        crate::gpu_drivers::set_fallback(&id, "libadrenotools is missing".to_owned());
         warn("Horizon: libadrenotools is missing; the system GPU driver plays".into());
         return notes;
     }
@@ -275,6 +370,7 @@ fn load_custom_driver() -> Vec<(log::Level, String)> {
     let open = unsafe {
         let open = dlsym(adrenotools, c"adrenotools_open_libvulkan".as_ptr());
         if open.is_null() {
+            crate::gpu_drivers::set_fallback(&id, "libadrenotools has no driver hook".to_owned());
             warn("Horizon: libadrenotools has no driver hook; the system GPU driver plays".into());
             return notes;
         }
@@ -285,6 +381,7 @@ fn load_custom_driver() -> Vec<(log::Level, String)> {
         cstring_dir(&driver.dir()),
         std::ffi::CString::new(driver.meta.library_name.as_str()).ok(),
     ) else {
+        crate::gpu_drivers::set_fallback(&id, "the driver's folders are unusable".to_owned());
         warn("Horizon: the GPU driver's folders are unusable; the system GPU driver plays".into());
         return notes;
     };
@@ -293,6 +390,7 @@ fn load_custom_driver() -> Vec<(log::Level, String)> {
         .ok()
         .and(cstring_dir(&redirect_dir))
     else {
+        crate::gpu_drivers::set_fallback(&id, "the driver's folders are unusable".to_owned());
         warn("Horizon: the GPU driver's folders are unusable; the system GPU driver plays".into());
         return notes;
     };
@@ -312,6 +410,7 @@ fn load_custom_driver() -> Vec<(log::Level, String)> {
         )
     };
     if handle.is_null() {
+        crate::gpu_drivers::set_fallback(&id, "the driver did not load".to_owned());
         warn(format!(
             "Horizon: the {} driver did not load; the system GPU driver plays",
             driver.label(),
@@ -321,6 +420,7 @@ fn load_custom_driver() -> Vec<(log::Level, String)> {
     // SAFETY: as above.
     let get = unsafe { dlsym(handle, c"vkGetInstanceProcAddr".as_ptr()) };
     if get.is_null() {
+        crate::gpu_drivers::set_fallback(&id, "the driver gave no Vulkan entry points".to_owned());
         warn(format!(
             "Horizon: the {} driver gave no Vulkan; the system GPU driver plays",
             driver.label(),
@@ -328,16 +428,52 @@ fn load_custom_driver() -> Vec<(log::Level, String)> {
         return notes;
     }
     let addr = get as usize;
-    wgpu::hal::vulkan::set_custom_get_instance_proc_addr(addr);
-    crate::gpu_drivers::set_active(&id, addr);
-    notes.push((
-        log::Level::Info,
-        format!(
-            "Horizon: custom GPU driver {} from {}",
-            driver.label(),
-            driver.dir().display()
-        ),
-    ));
+    // A returned handle is not proof: adrenotools can fall back to the system driver
+    // without saying so. Ask the GPU who it is through the driver's own entry points, and
+    // only hand those entry points to the renderer when the answer is the chosen driver.
+    match probe_custom_driver(addr, &id) {
+        Ok(info) if crate::gpu_drivers::driver_matches(&driver.meta.vendor, info.driver_id) => {
+            wgpu::hal::vulkan::set_custom_get_instance_proc_addr(addr);
+            crate::gpu_drivers::set_active(&id, addr);
+            notes.push((
+                log::Level::Info,
+                format!(
+                    "Horizon: custom GPU driver {} from {}: GPU {} reports driver {} (id {}, vendor {:#x})",
+                    driver.label(),
+                    driver.dir().display(),
+                    info.device_name,
+                    info.driver_label(),
+                    info.driver_id,
+                    info.vendor_id,
+                ),
+            ));
+            crate::gpu_drivers::set_active_info(info);
+        }
+        Ok(info) => {
+            let reported = info.driver_label();
+            let reported = if reported.is_empty() {
+                "an unnamed driver"
+            } else {
+                &reported
+            };
+            let reason = format!(
+                "the GPU reports {reported} (driver id {}), not the selected {} driver",
+                info.driver_id, driver.meta.vendor,
+            );
+            warn(format!(
+                "Horizon: the {} driver loaded but is not in effect ({reason}); the system GPU driver plays",
+                driver.label(),
+            ));
+            crate::gpu_drivers::set_fallback(&id, reason);
+        }
+        Err(reason) => {
+            warn(format!(
+                "Horizon: the {} driver could not start ({reason}); the system GPU driver plays",
+                driver.label(),
+            ));
+            crate::gpu_drivers::set_fallback(&id, reason);
+        }
+    }
     notes
 }
 

@@ -14,7 +14,7 @@ The screen holds vanilla's video options and Horizon's own together, built from 
 
 Tab, the arrows, Enter and Space work it from the keyboard (Left and Right step a focused slider, Space lets go of it), a controller moves between its rows and its bumpers between the pages, and the narrator reads each row as a tick box, a slider or a button.
 
-Every setting applies at once, except worker threads, the graphics API and translucent batching, which apply at the next start. A preset sets the quality settings together; changing one of them turns it into Custom. Display preferences (FOV, framerate, VSync, GUI scale, fullscreen, present mode, pacing) leave the preset as it is.
+Every setting applies at once, except worker threads, the graphics API and translucent batching, which apply at the next start. On Android the screen also holds the GPU Drivers page: a custom Vulkan driver (Turnip, PanVK, RADV and others) picked from the player's own files, applied at the next start and verified against what the GPU reports ([custom GPU drivers](custom-gpu-drivers.md)). A preset sets the quality settings together; changing one of them turns it into Custom. Display preferences (FOV, framerate, VSync, GUI scale, fullscreen, present mode, pacing) leave the preset as it is.
 
 Each preset is a fixed table (`graphics_preset.rs`), so picking one gives the same settings whatever was set before:
 

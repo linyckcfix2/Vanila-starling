@@ -108,6 +108,11 @@ cap-fs-ext = "3"
 rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+# The custom GPU driver probe (`android::probe_custom_driver`): a throwaway Vulkan
+# instance through the chosen driver's own entry points, to read the GPU's driver
+# properties. The same ash wgpu-hal builds on; no `loaded` feature, because the entry
+# points come from adrenotools' handle.
+ash = { version = "0.38", default-features = false }
 # The NativeActivity glue (android-activity) and the calls into the activity (android.rs): the
 # file manager, the file picker, the clipboard (cpal's version of jni).
 winit = { version = "0.30.13", features = ["android-native-activity"] }

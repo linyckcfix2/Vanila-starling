@@ -24,8 +24,9 @@ pub enum Kind {
     Mod,
     /// A native mod (`horizon-native.json`): for `horizon-native-mods/`, compiled from there.
     NativeMod,
-    /// A custom GPU driver package (`meta.json`): for `gpu-drivers/`, loaded at the next
-    /// start (`gpu_drivers`).
+    /// A custom GPU driver: a package (`meta.json`), an archive holding the driver
+    /// library, or the bare library itself. For `gpu-drivers/`, loaded at the next start
+    /// (`gpu_drivers`).
     GpuDriver,
     /// A folder horizon-prepare made (`horizon-resources.json`), zipped.
     Resources,
@@ -55,6 +56,11 @@ pub fn classify(path: &Path) -> (Kind, String) {
         && crate::own_skin::is_png(&head)
     {
         return (Kind::Skin, String::new());
+    }
+    // A bare Vulkan driver library (a Mali `.so`, say): its ELF magic tells. Whether it
+    // really exports a driver entry is the installer's check.
+    if head[0..4] == [0x7f, b'E', b'L', b'F'] {
+        return (Kind::GpuDriver, String::new());
     }
     let Some(names) = File::open(path)
         .ok()
@@ -114,6 +120,11 @@ pub fn classify(path: &Path) -> (Kind, String) {
         _ => None,
     }) {
         return (Kind::ShaderPack, prefix);
+    }
+    // A driver archive without a manifest: its driver library names it. Last, so a mod or
+    // pack that happens to carry a library is still itself.
+    if crate::gpu_drivers::bare_library_candidate(&names).is_some() {
+        return (Kind::GpuDriver, String::new());
     }
     (Kind::Unknown, String::new())
 }
@@ -234,7 +245,7 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
             format!("Native mod \"{id}\" added: compile it in Options > Mods")
         }
         Kind::GpuDriver => {
-            let driver = crate::gpu_drivers::install_from_zip(path, &title)
+            let driver = crate::gpu_drivers::install_from_file(path, &title)
                 .map_err(|e| format!("{name} can't be added: {e}"))?;
             format!(
                 "GPU driver \"{}\" added: pick it in Video Settings > GPU Drivers",
@@ -264,7 +275,8 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
         Kind::Unknown => {
             return Err(format!(
                 "the game does not know what {name} is: it takes resource packs, shader packs, \
-                 worlds, mods and GPU drivers as .zip or .starling, and skins as .png"
+                 worlds and mods as .zip or .starling, GPU drivers as .zip, .adpkg or .so, \
+                 and skins as .png"
             ));
         }
     };
@@ -586,6 +598,12 @@ mod tests {
                 "Turnip/",
             ),
             (
+                "bare-driver.zip",
+                &[("vulkan.mali.so", b""), ("libhelper.so", b"")],
+                Kind::GpuDriver,
+                "",
+            ),
+            (
                 "fake-driver.zip",
                 &[("meta.json", b"{}")],
                 Kind::Unknown,
@@ -602,6 +620,9 @@ mod tests {
         assert_eq!(classify(&dir.join("addon.mcaddon")).0, Kind::Bedrock);
         fs::write(dir.join("plain.txt"), b"hello").unwrap();
         assert_eq!(classify(&dir.join("plain.txt")).0, Kind::Unknown);
+        // A bare driver library: its ELF magic names it.
+        fs::write(dir.join("vulkan.mali.so"), b"\x7fELF\x02\x01\x01\0").unwrap();
+        assert_eq!(classify(&dir.join("vulkan.mali.so")).0, Kind::GpuDriver);
     }
 
     #[test]

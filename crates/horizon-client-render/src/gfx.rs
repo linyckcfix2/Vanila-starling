@@ -2356,26 +2356,27 @@ pub fn gpu_kind(device_type: &str) -> &'static str {
 /// Logs the adapter and records it ([`adapter`]) for crash reports and telemetry.
 fn describe_adapter(adapter: &wgpu::Adapter) {
     let info = adapter.get_info();
+    let custom = crate::gpu_drivers::adapter_suffix();
     log::info!(
-        "Horizon renderer: {} ({:?}, {:?})",
+        "Horizon renderer: {} ({:?}, {:?}){}",
         info.name,
         info.backend,
-        info.device_type
+        info.device_type,
+        custom
     );
+    let driver = format!("{} {}", info.driver, info.driver_info);
     *ADAPTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Adapter {
         name: info.name.clone(),
         vendor: horizon_system::gpu_vendor(&info.name, info.vendor).to_owned(),
         kind: gpu_kind(&format!("{:?}", info.device_type)).to_owned(),
-        driver: format!("{} {}", info.driver, info.driver_info)
-            .trim()
-            .to_owned(),
+        driver: driver.trim().to_owned(),
         backend: format!("{:?}", info.backend),
     });
     crate::crash::set_detail(
         "Graphics Adapter",
         format!(
-            "{} ({:?}, {:?}), driver {} {}",
-            info.name, info.backend, info.device_type, info.driver, info.driver_info
+            "{} ({:?}, {:?}), driver {} {}{}",
+            info.name, info.backend, info.device_type, info.driver, info.driver_info, custom
         ),
     );
 }
@@ -2469,14 +2470,11 @@ async fn open_device(
             // custom Vulkan driver misbehaves past startup.
             log::info!("Horizon renderer: OpenGL ES chosen: the custom GPU driver {id} stays off");
         } else {
-            if api != GraphicsApi::Vulkan {
-                log::info!(
-                    "Horizon renderer: custom GPU driver {id} chosen: Vulkan, not {}",
-                    api.label()
-                );
-            } else {
-                log::info!("Horizon renderer: custom GPU driver {id} chosen");
-            }
+            let suffix = match api {
+                GraphicsApi::Vulkan => String::new(),
+                _ => format!(": Vulkan, not {}", api.label()),
+            };
+            log::info!("Horizon renderer: custom GPU driver {id} chosen{suffix}");
             api = GraphicsApi::Vulkan;
         }
     }
@@ -2506,18 +2504,23 @@ async fn open_device(
         match open_device_with(window, offscreen, &order, layers, allow_cpu).await {
             Ok(opened) => {
                 if let Some(first) = &first {
+                    let how = if allow_cpu {
+                        "rendering on the CPU, which is slow"
+                    } else {
+                        "using the GPU through another one"
+                    };
                     log::warn!(
-                        "Horizon renderer: the chosen graphics API gave no GPU ({first}); {}",
-                        if allow_cpu {
-                            "rendering on the CPU, which is slow"
-                        } else {
-                            "using the GPU through another one"
-                        }
+                        "Horizon renderer: the chosen graphics API gave no GPU ({first}); {how}"
                     );
                 }
                 return Ok(opened);
             }
             Err(e) => {
+                let reason = format!("the driver could not open a Vulkan device ({e})");
+                if crate::gpu_drivers::retire_custom_for_retry(api, allow_cpu, &order, reason) {
+                    // Start again on the system Vulkan driver, before any other backend.
+                    return Box::pin(open_device(window, offscreen, api, layers)).await;
+                }
                 first.get_or_insert(e);
             }
         }
@@ -2533,14 +2536,11 @@ async fn vulkan_gpu_name(window: &Arc<Window>) -> Option<String> {
         false,
         wgpu::Dx12Compiler::Fxc,
     ));
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
-            ..Default::default()
-        })
-        .await
-        .ok()?;
+    let options = wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    };
+    let adapter = instance.request_adapter(&options).await.ok()?;
     Some(adapter.get_info().name)
 }
 /// PowerVR Rogue (GE8320, GE8322, GE8300...) on Vulkan. Diagnostic reports from 0.8.0: the
