@@ -175,7 +175,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: |
           # The Rust Horizon pins (tools/ci/rust-version), as android.yml builds with, and its std's source.
-          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          bash tools/tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
           cargo install cargo-ndk --version 3.5.4 --locked
       # As android.yml's release build: the fast profile needs more than the runner's 16 GB.
       - name: Make room for the release build
@@ -193,6 +193,7 @@ jobs:
       - name: Build
         env:
           MODS: ${{ matrix.build.mods }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: |
           bundles=()
           for id in $MODS; do bundles+=("tools/native-mods/$id/mixins/$id"); done

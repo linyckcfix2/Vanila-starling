@@ -19,7 +19,9 @@ set -euo pipefail
 
 MIXINS_GIT=https://github.com/horizon-rust/horizon-mixins
 # Horizon's launcher's (launcher/src/native_mods.rs, MIXINS_REV).
-MIXINS_REV=5a64af938ec86b00d53d16a408aabc0038fb3e57
+MIXINS_REV=e59da9094f0c2fdda6c627fe9eff22dec6a906f0
+# Prebuilt tool of arismoko/horizon (mixins-tool-<rev>-<patch>): this source plus the carried patch.
+MIXINS_PATCH=52eaeef7cac1
 
 fail() { echo "native_build: $*" >&2; exit 1; }
 [ $# -ge 3 ] || fail "usage: native_build.sh SOURCE OUT BUNDLE..."
@@ -43,7 +45,19 @@ mkdir -p "$cache"
 
 tools=$cache/mixins-${MIXINS_REV:0:12}
 if [ ! -x "$tools/bin/horizon-mixins" ]; then
-  cargo install --locked --git "$MIXINS_GIT" --rev "$MIXINS_REV" --root "$tools" horizon-mixins-cli
+  host=$(rustc -vV | sed -n 's/^host: //p')
+  tag="mixins-tool-${MIXINS_REV:0:12}-$MIXINS_PATCH"
+  url="https://github.com/arismoko/horizon/releases/download/$tag/horizon-mixins-$host.tar.gz"
+  tmp=$(mktemp -d)
+  curl -fsSL "$url" -o "$tmp/tool.tar.gz" || fail "cannot download the horizon-mixins tool: $url"
+  tar -xzf "$tmp/tool.tar.gz" -C "$tmp"
+  ident=$(find "$tmp" -type f -name identity.txt | head -n 1)
+  [ -n "$ident" ] && grep -q "^rev = $MIXINS_REV" "$ident" || fail "the downloaded tool is not horizon-mixins $MIXINS_REV"
+  bin=$(find "$tmp" -type f -name horizon-mixins | head -n 1)
+  [ -n "$bin" ] || fail "no horizon-mixins binary in $url"
+  mkdir -p "$tools/bin"
+  install -m 755 "$bin" "$tools/bin/horizon-mixins"
+  rm -rf "$tmp"
 fi
 
 commit=$(git -C "$source" rev-parse HEAD)
