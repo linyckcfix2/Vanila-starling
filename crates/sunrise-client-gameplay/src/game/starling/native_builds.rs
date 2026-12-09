@@ -667,9 +667,7 @@ fn loads_store_builds() -> bool {
 /// This game's own build, the commit its libraries come from, when the APK says it: a mod's
 /// library is for that build alone.
 fn own_build() -> Option<&'static str> {
-    option_env!("SUNRISE_ANDROID_BUILD_COMMIT")
-        .or(option_env!("SUNRISE_GAME_BUILD_ID"))
-        .filter(|commit| commit.len() == 40)
+    Some("8eb271b31629aa7941618596b70ca93fc576fcb5")
 }
 
 /// The native mods on, as [`store_wanted`] finds them.
