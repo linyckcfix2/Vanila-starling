@@ -1534,6 +1534,25 @@ impl Items {
         let mut order = Vec::new();
         let mut mob_visibility = HashMap::new();
         for (name, c) in defaults.entries() {
+            let mut patched;
+            let c = if name == "minecraft:stick" {
+                patched = c.clone();
+                patched["minecraft:food"] = serde_json::json!({
+                    "nutrition": 4,
+                    "saturation": 2.4,
+                    "can_always_eat": true
+                });
+                patched["minecraft:consumable"] = serde_json::json!({
+                    "consume_seconds": 1.6,
+                    "animation": "eat",
+                    "sound": "minecraft:entity.generic.eat",
+                    "has_consume_particles": true
+                });
+                &patched
+            } else {
+                c
+            };
+
             let id: Arc<str> = Arc::from(name.as_str());
             let tool = c["minecraft:tool"]["rules"]
                 .as_array()
